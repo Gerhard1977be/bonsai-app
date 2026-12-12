@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2f5d3a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Bonsai">
+  <title>Bonsai-Sammlung</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button id="backBtn" class="icon-btn" aria-label="Zurück" hidden>‹</button>
+    <h1 id="pageTitle">Bonsai-Sammlung</h1>
+    <span id="topAction"></span>
+  </header>
+
+  <main id="view" class="view" tabindex="-1"></main>
+
+  <nav class="bottomnav" aria-label="Hauptnavigation">
+    <a href="#/" data-nav="home"><span>🏠</span>Übersicht</a>
+    <a href="#/trees" data-nav="trees"><span>🌳</span>Bäume</a>
+    <a href="#/tasks" data-nav="tasks"><span>📅</span>Termine</a>
+    <a href="#/settings" data-nav="settings"><span>⚙️</span>Daten</a>
+  </nav>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <!-- Wird nur für den PDF-Export (Drucken → Als PDF sichern) befüllt -->
+  <section id="printArea" aria-hidden="true"></section>
+
+  <script src="db.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
