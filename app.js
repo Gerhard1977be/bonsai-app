@@ -17,6 +17,20 @@ const EVENT_TYPES = {
 };
 const STATUS = { active: 'In der Sammlung', sold: 'Verkauft', given: 'Abgegeben', dead: 'Eingegangen' };
 const BACKUP_WARN_DAYS = 30;
+/* Wiederholungs-Intervalle in Tagen. Vielfache von 365 werden als Kalenderjahre gerechnet. */
+const REPEAT_OPTIONS = {
+  0: 'nicht wiederholen', 7: 'jede Woche', 14: 'alle 2 Wochen', 21: 'alle 3 Wochen', 28: 'alle 4 Wochen',
+  42: 'alle 6 Wochen', 90: 'alle 3 Monate', 182: 'halbjährlich', 365: 'jährlich',
+  730: 'alle 2 Jahre', 1095: 'alle 3 Jahre', 1460: 'alle 4 Jahre'
+};
+function repeatLabel(days) { return REPEAT_OPTIONS[days] || `alle ${days} Tage`; }
+function nextDue(fromIso, days) {
+  if (days % 365 === 0) {
+    const [y, m, d] = fromIso.split('-').map(Number);
+    return todayISO(new Date(y + days / 365, m - 1, d));
+  }
+  return addDays(fromIso, days);
+}
 
 /* ---------- Hilfsfunktionen ---------- */
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -329,7 +343,7 @@ function taskRow(t, treeName, editable = false) {
       <span class="row-icon">${type.icon}</span>
       <span class="row-main" data-href="#/tree/${t.treeId}?tab=tasks">
         <b>${esc(t.title || type.label)}</b>${treeName ? ` · ${esc(treeName)}` : ''}<br>
-        <small class="${r.cls}">${fmtDate(t.due)} – ${r.text}${t.repeatDays ? ` · alle ${t.repeatDays} Tage` : ''}</small>
+        <small class="${r.cls}">${fmtDate(t.due)} – ${r.text}${t.repeatDays ? ` · ${repeatLabel(t.repeatDays)}` : ''}</small>
         ${t.product ? `<br><small class="muted">${esc(t.product)}</small>` : ''}
         ${editable ? `<br><button class="link-btn" data-action="task-edit" data-id="${t.id}">bearbeiten</button>` : ''}
       </span>
@@ -623,7 +637,7 @@ async function viewSettings() {
       <p class="small">Löscht alle Bäume, Fotos und Termine auf diesem Gerät. Vorher ein Backup machen!</p>
       <button class="btn danger" data-action="wipe">Alles löschen</button>
     </div>
-    <p class="muted small center">Bonsai-Sammlung v1.0 · Daten bleiben auf diesem Gerät</p>`;
+    <p class="muted small center">Bonsai-Sammlung v1.1 · Daten bleiben auf diesem Gerät</p>`;
 }
 
 /* ---------- Aktionen: Pflege-Einträge ---------- */
@@ -667,7 +681,7 @@ async function taskDialog(task = {}, fixedTreeId) {
     { name: 'type', label: 'Art', type: 'select', options: Object.fromEntries(Object.entries(EVENT_TYPES).map(([k, v]) => [k, `${v.icon} ${v.label}`])), value: task.type || 'fertilize' },
     { name: 'title', label: 'Bezeichnung (optional)', value: task.title || '', placeholder: 'z. B. Frühjahrsdüngung' },
     { name: 'due', label: 'Fällig am', type: 'date', value: task.due || todayISO(), required: true },
-    { name: 'repeatDays', label: 'Wiederholen', type: 'select', value: String(task.repeatDays || 0), options: { 0: 'nicht wiederholen', 7: 'jede Woche', 14: 'alle 2 Wochen', 21: 'alle 3 Wochen', 28: 'alle 4 Wochen', 42: 'alle 6 Wochen', 90: 'alle 3 Monate', 182: 'halbjährlich', 365: 'jährlich' } },
+    { name: 'repeatDays', label: 'Wiederholen', type: 'select', value: String(task.repeatDays || 0), options: REPEAT_OPTIONS },
     { name: 'product', label: 'Mittel / Dünger (optional)', value: task.product || '' },
     { name: 'notes', label: 'Notiz', type: 'textarea', rows: 2, value: task.notes || '' }
   );
@@ -685,7 +699,7 @@ async function completeTask(id) {
   const ok = await addEvent(task.treeId, task.type, task);
   if (!ok) return;
   if (task.repeatDays) {
-    task.due = addDays(todayISO(), task.repeatDays);
+    task.due = nextDue(todayISO(), task.repeatDays);
     await DB.put('tasks', task);
     toast(`Eingetragen. Nächster Termin: ${fmtDate(task.due)}`);
   } else {
