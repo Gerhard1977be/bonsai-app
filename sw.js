@@ -1,5 +1,5 @@
 /* Offline-Cache für die App-Dateien. Bei Änderungen VERSION erhöhen. */
-const VERSION = 'bonsai-v1.2.0';
+const VERSION = 'bonsai-v1.3.0';
 const FILES = ['./', 'index.html', 'styles.css', 'db.js', 'app.js', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {

@@ -668,7 +668,7 @@ async function viewSettings() {
       <p class="small">Löscht alle Bäume, Fotos und Termine auf diesem Gerät. Vorher ein Backup machen!</p>
       <button class="btn danger" data-action="wipe">Alles löschen</button>
     </div>
-    <p class="muted small center">Bonsai-Sammlung v1.2 · Daten bleiben auf diesem Gerät</p>`;
+    <p class="muted small center">Bonsai-Sammlung v1.3 · Daten bleiben auf diesem Gerät</p>`;
 }
 
 /* ---------- Aktionen: Pflege-Einträge ---------- */
@@ -759,22 +759,33 @@ async function noteDialog(note) {
 }
 
 /* ---------- Aktionen: Fotos ---------- */
-function pickFiles() {
+function pickFiles(mode = 'gallery') {
   return new Promise(resolve => {
     // Das Feld muss im Dokument hängen: losgelöste Felder können auf Handys
     // verworfen werden, bevor die Auswahl zurückkommt (dann passiert einfach nichts).
     const old = $('#photoInput');
     if (old) old.remove();
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'photoInput';
+    inp.type = 'file'; inp.accept = 'image/*'; inp.id = 'photoInput';
+    // capture öffnet auf Android/iPhone direkt die Kamera statt der Galerie
+    if (mode === 'camera') inp.setAttribute('capture', 'environment'); else inp.multiple = true;
     inp.style.cssText = 'position:fixed;left:-9999px;opacity:0';
     document.body.appendChild(inp);
     inp.addEventListener('change', () => { const f = [...inp.files]; inp.remove(); resolve(f); }, { once: true });
     inp.click();
   });
 }
-async function addPhotos(treeId) {
-  const files = await pickFiles();
+function choosePhotoSource(treeId) {
+  openModal(`
+    <h2>Foto hinzufügen</h2>
+    <div class="modal-actions column">
+      <button class="btn primary" data-action="photo-pick" data-mode="camera" data-tree="${esc(treeId)}">📷 Foto aufnehmen (Kamera)</button>
+      <button class="btn" data-action="photo-pick" data-mode="gallery" data-tree="${esc(treeId)}">🖼️ Aus Galerie wählen</button>
+      <button class="btn ghost" data-action="modal-cancel">Abbrechen</button>
+    </div>`);
+}
+async function addPhotos(treeId, mode) {
+  const files = await pickFiles(mode);
   if (!files.length) return;
   const guess = todayISO(new Date(files[0].lastModified || Date.now()));
   // Zuerst sofort speichern (mit vermutetem Datum), damit nichts verloren geht,
@@ -1058,7 +1069,9 @@ const actions = {
   'note-add': el => noteDialog({ treeId: el.dataset.tree }),
   'note-edit': async el => noteDialog(await DB.get('notes', el.dataset.id)),
   'note-delete': async el => { await DB.del('notes', el.dataset.id); closeModal('deleted'); },
-  'photo-add': el => addPhotos(el.dataset.tree),
+  'photo-add': el => choosePhotoSource(el.dataset.tree),
+  /* Synchron aus dem Klick heraus, sonst blockiert der Browser die Dateiauswahl */
+  'photo-pick': el => { const { tree, mode } = el.dataset; closeModal(null); return addPhotos(tree, mode); },
   'photo-open': el => openPhoto(el.dataset.id, el.dataset.tree),
   'photo-compare': el => comparePhotos(el.dataset.tree),
   'tree-delete': async el => {
