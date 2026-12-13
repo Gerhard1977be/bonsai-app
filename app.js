@@ -177,18 +177,49 @@ function loadImage(file) {
   });
 }
 function resizeTo(img, maxSide, quality) {
-  const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const scale = Math.min(1, maxSide / Math.max(iw, ih));
+  const w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
   c.getContext('2d').drawImage(img, 0, 0, w, h);
-  return new Promise(res => c.toBlob(b => res(b), 'image/jpeg', quality));
+  return new Promise(res => c.toBlob(b => { c.width = c.height = 0; res(b); }, 'image/jpeg', quality));
 }
+/* Grosse Handyfotos (12–200 MP) können den Speicher sprengen. Darum: erst normal versuchen,
+   bei Fehler oder leerem Ergebnis verkleinert dekodieren (createImageBitmap mit resizeWidth). */
 async function processPhoto(file) {
-  const img = await loadImage(file);
-  const [blob, thumb] = await Promise.all([resizeTo(img, 1600, 0.82), resizeTo(img, 480, 0.75)]);
-  return { blob, thumb };
+  let blob = null, thumb = null;
+  try {
+    const img = await loadImage(file);
+    blob = await resizeTo(img, 1600, 0.82);
+    thumb = blob ? await resizeTo(img, 480, 0.75) : null;
+    img.src = '';
+  } catch (err) { console.warn('Normales Laden fehlgeschlagen, versuche Fallback', err); }
+  if ((!blob || !thumb) && window.createImageBitmap) {
+    const bmp = await createImageBitmap(file, { resizeWidth: 1600, resizeQuality: 'high', imageOrientation: 'from-image' });
+    blob = await resizeTo(bmp, 1600, 0.82);
+    thumb = await resizeTo(bmp, 480, 0.75);
+    bmp.close && bmp.close();
+  }
+  if (!blob || !blob.size) throw new Error('Bild konnte nicht verarbeitet werden (zu gross oder Format nicht unterstützt)');
+  return { blob, thumb: thumb || blob };
 }
+function storageErrorText(err) {
+  if (err && (err.name === 'QuotaExceededError' || /quota/i.test(err.message || '')))
+    return 'Der Speicher auf dem Gerät ist voll. Bitte Platz schaffen oder alte Fotos löschen.';
+  return (err && err.message) || 'Unbekannter Fehler';
+}
+function showBusy(text) {
+  let el = $('#busy');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'busy'; el.className = 'busy';
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="busy-card"><div class="spinner"></div><p>${esc(text)}</p><small>Bitte die App nicht schliessen.</small></div>`;
+  el.hidden = false;
+}
+function hideBusy() { const el = $('#busy'); if (el) el.hidden = true; }
 
 /* ---------- Datenzugriff mit Kontext ---------- */
 async function loadAll() {
@@ -637,7 +668,7 @@ async function viewSettings() {
       <p class="small">Löscht alle Bäume, Fotos und Termine auf diesem Gerät. Vorher ein Backup machen!</p>
       <button class="btn danger" data-action="wipe">Alles löschen</button>
     </div>
-    <p class="muted small center">Bonsai-Sammlung v1.1 · Daten bleiben auf diesem Gerät</p>`;
+    <p class="muted small center">Bonsai-Sammlung v1.2 · Daten bleiben auf diesem Gerät</p>`;
 }
 
 /* ---------- Aktionen: Pflege-Einträge ---------- */
@@ -730,9 +761,15 @@ async function noteDialog(note) {
 /* ---------- Aktionen: Fotos ---------- */
 function pickFiles() {
   return new Promise(resolve => {
+    // Das Feld muss im Dokument hängen: losgelöste Felder können auf Handys
+    // verworfen werden, bevor die Auswahl zurückkommt (dann passiert einfach nichts).
+    const old = $('#photoInput');
+    if (old) old.remove();
     const inp = document.createElement('input');
-    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true;
-    inp.onchange = () => resolve([...inp.files]);
+    inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = true; inp.id = 'photoInput';
+    inp.style.cssText = 'position:fixed;left:-9999px;opacity:0';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', () => { const f = [...inp.files]; inp.remove(); resolve(f); }, { once: true });
     inp.click();
   });
 }
@@ -740,27 +777,45 @@ async function addPhotos(treeId) {
   const files = await pickFiles();
   if (!files.length) return;
   const guess = todayISO(new Date(files[0].lastModified || Date.now()));
+  // Zuerst sofort speichern (mit vermutetem Datum), damit nichts verloren geht,
+  // wenn der Dialog weggetippt oder die App unterbrochen wird.
+  const saved = [], failed = [];
+  for (let i = 0; i < files.length; i++) {
+    showBusy(files.length > 1 ? `Foto ${i + 1} von ${files.length} wird gespeichert …` : 'Foto wird gespeichert …');
+    try {
+      const { blob, thumb } = await processPhoto(files[i]);
+      const rec = await DB.put('photos', { treeId, date: guess, caption: '', blob, thumb, createdAt: new Date().toISOString() });
+      const check = await DB.get('photos', rec.id);
+      if (!check || !check.blob) throw new Error('Speichern konnte nicht bestätigt werden');
+      saved.push(rec);
+    } catch (err) {
+      console.error(err);
+      failed.push(`${files[i].name || 'Foto ' + (i + 1)}: ${storageErrorText(err)}`);
+    }
+  }
+  hideBusy();
+  askPersistence();
+  if (failed.length) {
+    await openModal(`<h2>${saved.length ? 'Nicht alle Fotos gespeichert' : 'Foto nicht gespeichert'}</h2>
+      <p>${saved.length} gespeichert, ${failed.length} fehlgeschlagen:</p>
+      <ul class="small">${failed.map(f => `<li>${esc(f)}</li>`).join('')}</ul>
+      <div class="modal-actions"><button class="btn primary" data-action="modal-cancel">OK</button></div>`);
+  }
+  if (!saved.length) return;
   const { promise } = formDialog({
-    title: files.length > 1 ? `${files.length} Fotos hinzufügen` : 'Foto hinzufügen',
+    title: saved.length > 1 ? `${saved.length} Fotos gespeichert` : 'Foto gespeichert',
+    submit: 'Übernehmen',
     fields: [
       { name: 'date', label: 'Aufnahmedatum', type: 'date', value: guess, required: true },
       { name: 'caption', label: 'Beschreibung (optional)', placeholder: 'z. B. nach dem Frühjahrsschnitt' }
     ],
-    extraHtml: files.length > 1 ? '<p class="small muted">Das Datum gilt für alle gewählten Fotos.</p>' : ''
+    extraHtml: `<p class="small muted">✅ Bereits gespeichert. Hier kannst du Datum und Beschreibung noch anpassen${saved.length > 1 ? ' (gilt für alle)' : ''}.</p>`
   });
   const v = await promise;
-  if (!v) return;
-  toast('Fotos werden verarbeitet …', 10000);
-  let n = 0;
-  for (const file of files) {
-    try {
-      const { blob, thumb } = await processPhoto(file);
-      await DB.put('photos', { treeId, date: v.date, caption: v.caption, blob, thumb, createdAt: new Date().toISOString() });
-      n++;
-    } catch (err) { console.error(err); toast(`${file.name}: ${err.message}`); }
+  if (v && (v.date !== guess || v.caption)) {
+    for (const rec of saved) { rec.date = v.date; rec.caption = v.caption; await DB.put('photos', rec); }
   }
-  askPersistence();
-  toast(`${n} Foto${n === 1 ? '' : 's'} gespeichert`);
+  toast(`${saved.length} Foto${saved.length === 1 ? '' : 's'} gespeichert`);
   if (location.hash.includes('tab=photos')) render(); else location.hash = `#/tree/${treeId}?tab=photos`;
 }
 async function openPhoto(id, treeId) {
@@ -1049,7 +1104,7 @@ document.addEventListener('change', e => {
     document.querySelectorAll('.timeline .row').forEach(r => { r.hidden = v && r.dataset.type !== v; });
   }
 });
-$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(null); });
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modalForm')) closeModal(null); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(null); });
 $('#backBtn').addEventListener('click', () => { if (history.length > 1) history.back(); else location.hash = '#/trees'; });
 window.addEventListener('hashchange', render);

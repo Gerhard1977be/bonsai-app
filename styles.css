@@ -198,3 +198,10 @@ small, .small { font-size: .84rem; }
   .p-data td { padding: .3mm 0; }
   .p-data p { margin: 1.5mm 0 0; }
 }
+
+/* Fortschrittsanzeige beim Speichern */
+.busy { position: fixed; inset: 0; z-index: 70; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.busy-card { background: var(--card); border-radius: 16px; padding: 1.4rem 1.6rem; text-align: center; max-width: 80vw; }
+.busy-card p { margin: .8rem 0 .3rem; font-weight: 600; }
+.spinner { width: 36px; height: 36px; margin: 0 auto; border: 4px solid var(--green-soft); border-top-color: var(--green); border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
