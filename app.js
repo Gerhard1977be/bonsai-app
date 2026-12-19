@@ -23,7 +23,10 @@ const REPEAT_OPTIONS = {
   42: 'alle 6 Wochen', 90: 'alle 3 Monate', 182: 'halbjährlich', 365: 'jährlich',
   730: 'alle 2 Jahre', 1095: 'alle 3 Jahre', 1460: 'alle 4 Jahre'
 };
-function repeatLabel(days) { return REPEAT_OPTIONS[days] || `alle ${days} Tage`; }
+function repeatLabel(days) { return Object.hasOwn(REPEAT_OPTIONS, days) ? REPEAT_OPTIONS[days] : `alle ${Number(days) || 0} Tage`; }
+/* Nachschlagen nur in eigenen Einträgen (nicht in Object.prototype wie «toString») */
+function evType(t) { return Object.hasOwn(EVENT_TYPES, t) ? EVENT_TYPES[t] : EVENT_TYPES.other; }
+function statusLabel(s) { return Object.hasOwn(STATUS, s) ? STATUS[s] : STATUS.active; }
 function nextDue(fromIso, days) {
   if (days % 365 === 0) {
     const [y, m, d] = fromIso.split('-').map(Number);
@@ -49,8 +52,10 @@ function daysBetween(a, b) {
   const t = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); };
   return Math.round((t(b) - t(a)) / 86400000);
 }
+/* Gibt nur Ziffern und Punkte aus – sicher für HTML, auch bei manipulierten Daten */
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
 function fmtDate(iso) {
-  if (!iso) return '–';
+  if (typeof iso !== 'string' || !ISO_DATE.test(iso)) return '–';
   const [y, m, d] = iso.slice(0, 10).split('-');
   return `${d}.${m}.${y}`;
 }
@@ -68,12 +73,13 @@ function num(v) {
 }
 
 let settings = { currency: 'CHF', owner: '' };
+/* Ergebnis ist bereits HTML-sicher (escaped) */
 function money(v) {
-  if (v == null || v === '') return '–';
+  if (v == null || v === '' || !Number.isFinite(Number(v))) return '–';
   try {
-    return new Intl.NumberFormat('de-CH', { style: 'currency', currency: settings.currency || 'CHF' }).format(v);
+    return esc(new Intl.NumberFormat('de-CH', { style: 'currency', currency: settings.currency || 'CHF' }).format(v));
   } catch {
-    return `${Number(v).toFixed(2)} ${settings.currency}`;
+    return esc(`${Number(v).toFixed(2)} ${settings.currency}`);
   }
 }
 
@@ -129,15 +135,15 @@ function formDialog({ title, fields, submit = 'Speichern', extraHtml = '' }) {
     const val = f.value ?? '';
     let input;
     if (f.type === 'select') {
-      input = `<select id="${id}" name="${f.name}" ${req}>` +
+      input = `<select id="${esc(id)}" name="${f.name}" ${req}>` +
         Object.entries(f.options).map(([k, v]) => `<option value="${esc(k)}" ${String(k) === String(val) ? 'selected' : ''}>${esc(v)}</option>`).join('') +
         `</select>`;
     } else if (f.type === 'textarea') {
-      input = `<textarea id="${id}" name="${f.name}" rows="${f.rows || 4}" placeholder="${esc(f.placeholder || '')}" ${req}>${esc(val)}</textarea>`;
+      input = `<textarea id="${esc(id)}" name="${f.name}" rows="${f.rows || 4}" placeholder="${esc(f.placeholder || '')}" ${req}>${esc(val)}</textarea>`;
     } else {
       const inputmode = f.type === 'money' ? 'inputmode="decimal"' : '';
       const type = f.type === 'money' ? 'text' : (f.type || 'text');
-      input = `<input id="${id}" name="${f.name}" type="${type}" ${inputmode} value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.min != null ? `min="${f.min}"` : ''} ${req}>`;
+      input = `<input id="${esc(id)}" name="${f.name}" type="${type}" ${inputmode} value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" ${f.min != null ? `min="${f.min}"` : ''} ${req}>`;
     }
     return `<label class="field" data-field="${f.name}" ${f.hidden ? 'hidden' : ''}><span>${esc(f.label)}${f.required ? ' *' : ''}</span>${input}</label>`;
   }).join('');
@@ -357,9 +363,9 @@ async function viewHome() {
 
     <h2 class="section">Zuletzt erledigt</h2>
     ${recent.length ? `<ul class="list">${recent.map(e => `
-      <li class="row" data-href="#/tree/${e.treeId}">
-        <span class="row-icon">${(EVENT_TYPES[e.type] || EVENT_TYPES.other).icon}</span>
-        <span class="row-main"><b>${esc((EVENT_TYPES[e.type] || EVENT_TYPES.other).label)}</b> · ${esc(treeName(e.treeId))}
+      <li class="row" data-href="#/tree/${esc(e.treeId)}">
+        <span class="row-icon">${evType(e.type).icon}</span>
+        <span class="row-main"><b>${esc(evType(e.type).label)}</b> · ${esc(treeName(e.treeId))}
           ${e.product ? `<br><small>${esc(e.product)}</small>` : ''}</span>
         <span class="row-side">${fmtDate(e.date)}</span>
       </li>`).join('')}</ul>` : '<p class="muted">Noch keine Pflege eingetragen.</p>'}
@@ -368,18 +374,18 @@ async function viewHome() {
 
 function taskRow(t, treeName, editable = false) {
   const r = relDue(t.due);
-  const type = EVENT_TYPES[t.type] || EVENT_TYPES.other;
+  const type = evType(t.type);
   return `
     <li class="row">
       <span class="row-icon">${type.icon}</span>
-      <span class="row-main" data-href="#/tree/${t.treeId}?tab=tasks">
+      <span class="row-main" data-href="#/tree/${esc(t.treeId)}?tab=tasks">
         <b>${esc(t.title || type.label)}</b>${treeName ? ` · ${esc(treeName)}` : ''}<br>
         <small class="${r.cls}">${fmtDate(t.due)} – ${r.text}${t.repeatDays ? ` · ${repeatLabel(t.repeatDays)}` : ''}</small>
         ${t.product ? `<br><small class="muted">${esc(t.product)}</small>` : ''}
-        ${editable ? `<br><button class="link-btn" data-action="task-edit" data-id="${t.id}">bearbeiten</button>` : ''}
+        ${editable ? `<br><button class="link-btn" data-action="task-edit" data-id="${esc(t.id)}">bearbeiten</button>` : ''}
       </span>
       <span class="row-side">
-        <button class="btn small primary" data-action="task-done" data-id="${t.id}">Erledigt</button>
+        <button class="btn small primary" data-action="task-done" data-id="${esc(t.id)}">Erledigt</button>
       </span>
     </li>`;
 }
@@ -399,13 +405,13 @@ async function viewTrees(query) {
     const lf = lastEvent(events, t.id, 'fertilize');
     const search = [t.name, t.species, t.style, t.location].join(' ').toLowerCase();
     return `
-      <a class="tree-card" href="#/tree/${t.id}" data-search="${esc(search)}">
+      <a class="tree-card" href="#/tree/${esc(t.id)}" data-search="${esc(search)}">
         <div class="thumb">${thumb ? `<img src="${blobUrl(thumb)}" alt="" loading="lazy">` : '<span>🌳</span>'}</div>
         <div class="tree-card-body">
           <b>${esc(t.name)}</b>
           <small>${esc(t.species || '')}${t.style ? ' · ' + esc(t.style) : ''}</small>
           <small class="muted">${lf ? `Gedüngt: ${fmtDate(lf.date)}` : 'Noch nicht gedüngt'}</small>
-          ${(t.status || 'active') !== 'active' ? `<small class="badge">${esc(STATUS[t.status])}</small>` : ''}
+          ${(t.status || 'active') !== 'active' ? `<small class="badge">${esc(statusLabel(t.status))}</small>` : ''}
         </div>
       </a>`;
   }));
@@ -420,7 +426,7 @@ async function viewTrees(query) {
 async function viewTree(id, tab) {
   const tree = await DB.get('trees', id);
   if (!tree) { setChrome({ title: 'Nicht gefunden', back: true, nav: 'trees' }); return '<p>Baum nicht gefunden.</p>'; }
-  setChrome({ title: tree.name, back: true, nav: 'trees', action: `<a class="btn small ghost" href="#/tree/${id}/edit">Bearbeiten</a>` });
+  setChrome({ title: tree.name, back: true, nav: 'trees', action: `<a class="btn small ghost" href="#/tree/${esc(id)}/edit">Bearbeiten</a>` });
 
   const [events, tasks, notes, photos] = await Promise.all([
     DB.byTree('events', id), DB.byTree('tasks', id), DB.byTree('notes', id), photosMeta(id)
@@ -440,8 +446,8 @@ async function viewTree(id, tab) {
 
   return `
     <div class="hero">
-      ${cover ? `<img src="${blobUrl(cover.blob)}" alt="${esc(tree.name)}" data-action="photo-open" data-id="${cover.id}" data-tree="${id}">`
-        : `<button class="hero-empty" data-action="photo-add" data-tree="${id}">📷 Erstes Foto hinzufügen</button>`}
+      ${cover ? `<img src="${blobUrl(cover.blob)}" alt="${esc(tree.name)}" data-action="photo-open" data-id="${esc(cover.id)}" data-tree="${esc(id)}">`
+        : `<button class="hero-empty" data-action="photo-add" data-tree="${esc(id)}">📷 Erstes Foto hinzufügen</button>`}
     </div>
     <div class="card facts">
       ${fact('Art', tree.species)}${fact('Stil', tree.style)}
@@ -452,19 +458,19 @@ async function viewTree(id, tab) {
       ${fact('Standort', tree.location)}${fact('Schale / Topf', tree.pot)}${fact('Substrat', tree.soil)}
       ${fact('Zuletzt gedüngt', lf ? `${fmtDate(lf.date)}${lf.product ? ' · ' + esc(lf.product) : ''}` : 'noch nie', true)}
       ${fact('Zuletzt umgetopft', lr ? fmtDate(lr.date) : '')}
-      ${(tree.status || 'active') !== 'active' ? fact('Status', STATUS[tree.status]) : ''}
+      ${(tree.status || 'active') !== 'active' ? fact('Status', statusLabel(tree.status)) : ''}
     </div>
     ${tree.designGoal ? `<div class="card"><h3>Gestaltungsziel</h3><p>${nl2br(tree.designGoal)}</p></div>` : ''}
     ${tree.notes ? `<div class="card"><h3>Notizen</h3><p>${nl2br(tree.notes)}</p></div>` : ''}
 
     <div class="quick">
-      <button class="btn primary" data-action="event-add" data-tree="${id}" data-type="fertilize">🧪 Gedüngt</button>
-      <button class="btn" data-action="event-add" data-tree="${id}">＋ Pflege</button>
-      <button class="btn" data-action="photo-add" data-tree="${id}">📷 Foto</button>
+      <button class="btn primary" data-action="event-add" data-tree="${esc(id)}" data-type="fertilize">🧪 Gedüngt</button>
+      <button class="btn" data-action="event-add" data-tree="${esc(id)}">＋ Pflege</button>
+      <button class="btn" data-action="photo-add" data-tree="${esc(id)}">📷 Foto</button>
     </div>
 
     <div class="tabs">
-      ${Object.entries(tabs).map(([k, v]) => `<a href="#/tree/${id}?tab=${k}" class="${k === tab ? 'active' : ''}">${v}</a>`).join('')}
+      ${Object.entries(tabs).map(([k, v]) => `<a href="#/tree/${esc(id)}?tab=${k}" class="${k === tab ? 'active' : ''}">${v}</a>`).join('')}
     </div>
     ${body}
   `;
@@ -479,38 +485,38 @@ function tabCare(tree, events) {
   const filterTypes = [...new Set(list.map(e => e.type))];
   return `
     <div class="tab-head">
-      <button class="btn small" data-action="event-add" data-tree="${tree.id}">＋ Pflege eintragen</button>
+      <button class="btn small" data-action="event-add" data-tree="${esc(tree.id)}">＋ Pflege eintragen</button>
       ${filterTypes.length > 1 ? `<select class="small-select" data-action-change="care-filter">
-        <option value="">Alle</option>${filterTypes.map(t => `<option value="${t}">${esc((EVENT_TYPES[t] || EVENT_TYPES.other).label)}</option>`).join('')}
+        <option value="">Alle</option>${filterTypes.map(t => `<option value="${esc(t)}">${esc(evType(t).label)}</option>`).join('')}
       </select>` : ''}
     </div>
     ${list.length ? `<ul class="list timeline">${list.map(e => {
-      const type = EVENT_TYPES[e.type] || EVENT_TYPES.other;
-      return `<li class="row" data-type="${e.type}">
+      const type = evType(e.type);
+      return `<li class="row" data-type="${esc(e.type)}">
         <span class="row-icon">${type.icon}</span>
         <span class="row-main"><b>${esc(type.label)}</b>${e.product ? ` · ${esc(e.product)}` : ''}
           ${e.details ? `<br><small>${nl2br(e.details)}</small>` : ''}
           ${e.cost ? `<br><small class="muted">Kosten: ${money(e.cost)}</small>` : ''}</span>
         <span class="row-side">${fmtDate(e.date)}<br>
-          <button class="link-btn" data-action="event-edit" data-id="${e.id}">bearbeiten</button></span>
+          <button class="link-btn" data-action="event-edit" data-id="${esc(e.id)}">bearbeiten</button></span>
       </li>`;
     }).join('')}</ul>` : '<p class="muted">Noch keine Pflege eingetragen.</p>'}`;
 }
 
 function tabPhotos(tree, photos) {
-  if (!photos.length) return `<div class="tab-head"><button class="btn small" data-action="photo-add" data-tree="${tree.id}">📷 Foto hinzufügen</button></div><p class="muted">Noch keine Fotos. Tipp: Immer aus demselben Winkel fotografieren, dann sieht man die Entwicklung am besten.</p>`;
+  if (!photos.length) return `<div class="tab-head"><button class="btn small" data-action="photo-add" data-tree="${esc(tree.id)}">📷 Foto hinzufügen</button></div><p class="muted">Noch keine Fotos. Tipp: Immer aus demselben Winkel fotografieren, dann sieht man die Entwicklung am besten.</p>`;
   const byYear = {};
   for (const p of photos) (byYear[(p.date || '????').slice(0, 4)] ||= []).push(p);
   return `
     <div class="tab-head">
-      <button class="btn small" data-action="photo-add" data-tree="${tree.id}">📷 Foto hinzufügen</button>
-      ${photos.length > 1 ? `<button class="btn small ghost" data-action="photo-compare" data-tree="${tree.id}">Erstes ↔ Neuestes</button>` : ''}
+      <button class="btn small" data-action="photo-add" data-tree="${esc(tree.id)}">📷 Foto hinzufügen</button>
+      ${photos.length > 1 ? `<button class="btn small ghost" data-action="photo-compare" data-tree="${esc(tree.id)}">Erstes ↔ Neuestes</button>` : ''}
     </div>
     ${Object.keys(byYear).sort().reverse().map(y => `
-      <h3 class="year">${y}</h3>
+      <h3 class="year">${esc(y)}</h3>
       <div class="photo-grid">
         ${byYear[y].map(p => `
-          <figure data-action="photo-open" data-id="${p.id}" data-tree="${tree.id}">
+          <figure data-action="photo-open" data-id="${esc(p.id)}" data-tree="${esc(tree.id)}">
             <img src="${blobUrl(p.thumb || p.blob)}" alt="" loading="lazy">
             <figcaption>${fmtDate(p.date)}${p.id === tree.coverPhotoId ? ' ★' : ''}</figcaption>
           </figure>`).join('')}
@@ -520,19 +526,19 @@ function tabPhotos(tree, photos) {
 function tabNotes(tree, notes) {
   const list = notes.slice().sort((a, b) => b.date.localeCompare(a.date));
   return `
-    <div class="tab-head"><button class="btn small" data-action="note-add" data-tree="${tree.id}">＋ Gestaltungsnotiz</button></div>
+    <div class="tab-head"><button class="btn small" data-action="note-add" data-tree="${esc(tree.id)}">＋ Gestaltungsnotiz</button></div>
     ${list.length ? list.map(n => `
       <div class="card note">
         <div class="note-head"><b>${esc(n.title || 'Notiz')}</b><small>${fmtDate(n.date)}</small></div>
         <p>${nl2br(n.text)}</p>
-        <button class="link-btn" data-action="note-edit" data-id="${n.id}">bearbeiten</button>
+        <button class="link-btn" data-action="note-edit" data-id="${esc(n.id)}">bearbeiten</button>
       </div>`).join('') : '<p class="muted">Noch keine Gestaltungsnotizen. Hier passen z. B. Ideen zur Astführung, geplante Schnitte, Frontwahl oder Ratschläge vom Workshop hinein.</p>'}`;
 }
 
 function tabTasks(tree, tasks) {
   const list = tasks.slice().sort((a, b) => a.due.localeCompare(b.due));
   return `
-    <div class="tab-head"><button class="btn small" data-action="task-add" data-tree="${tree.id}">＋ Termin</button></div>
+    <div class="tab-head"><button class="btn small" data-action="task-add" data-tree="${esc(tree.id)}">＋ Termin</button></div>
     ${list.length ? `<ul class="list">${list.map(t => taskRow(t, '', true)).join('')}</ul>`
       : '<p class="muted">Keine offenen Termine. Lege z. B. «Düngen alle 14 Tage» als wiederkehrenden Termin an.</p>'}`;
 }
@@ -546,7 +552,7 @@ async function viewTreeForm(id) {
   const f = (name, label, type = 'text', extra = '') =>
     `<label class="field"><span>${label}</span><input name="${name}" type="${type === 'money' ? 'text' : type}" ${type === 'money' ? 'inputmode="decimal"' : ''} value="${esc(t[name] ?? '')}" ${extra}></label>`;
   return `
-    <form id="treeForm" class="card form" data-id="${id || ''}" novalidate>
+    <form id="treeForm" class="card form" data-id="${esc(id || '')}" novalidate>
       <label class="field"><span>Name *</span><input name="name" required value="${esc(t.name || '')}" placeholder="z. B. «Der alte Wacholder»"></label>
       ${f('species', 'Baumart', 'text', 'list="speciesList" placeholder="z. B. Juniperus chinensis"')}
       <datalist id="speciesList">${['Acer palmatum (Fächerahorn)', 'Juniperus chinensis (Chinesischer Wacholder)', 'Pinus thunbergii (Schwarzkiefer)', 'Pinus sylvestris (Waldkiefer)', 'Ficus retusa', 'Ulmus parvifolia (Chinesische Ulme)', 'Carpinus betulus (Hainbuche)', 'Fagus sylvatica (Rotbuche)', 'Larix decidua (Lärche)', 'Taxus baccata (Eibe)', 'Carmona (Fukientee)', 'Serissa', 'Azalea / Rhododendron (Satsuki)', 'Malus (Zierapfel)', 'Zelkova'].map(s => `<option value="${esc(s)}">`).join('')}</datalist>
@@ -569,7 +575,7 @@ async function viewTreeForm(id) {
       <label class="field"><span>Allgemeine Notizen</span><textarea name="notes" rows="3">${esc(t.notes || '')}</textarea></label>
       ${id ? `<label class="field"><span>Status</span><select name="status">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${(t.status || 'active') === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>` : ''}
       <div class="form-actions">
-        ${id ? `<button type="button" class="btn danger ghost" data-action="tree-delete" data-id="${id}">Löschen</button>` : '<span></span>'}
+        ${id ? `<button type="button" class="btn danger ghost" data-action="tree-delete" data-id="${esc(id)}">Löschen</button>` : '<span></span>'}
         <button type="submit" class="btn primary">Speichern</button>
       </div>
     </form>`;
@@ -591,7 +597,7 @@ async function saveTreeForm(e) {
   await DB.put('trees', tree);
   askPersistence();
   toast('Gespeichert');
-  location.hash = `#/tree/${tree.id}`;
+  location.hash = `#/tree/${esc(tree.id)}`;
 }
 
 /* ---------- Ansicht: Termine ---------- */
@@ -668,7 +674,7 @@ async function viewSettings() {
       <p class="small">Löscht alle Bäume, Fotos und Termine auf diesem Gerät. Vorher ein Backup machen!</p>
       <button class="btn danger" data-action="wipe">Alles löschen</button>
     </div>
-    <p class="muted small center">Bonsai-Sammlung v1.3 · Daten bleiben auf diesem Gerät</p>`;
+    <p class="muted small center">Bonsai-Sammlung v1.4 · Daten bleiben auf diesem Gerät</p>`;
 }
 
 /* ---------- Aktionen: Pflege-Einträge ---------- */
@@ -694,7 +700,7 @@ async function addEvent(treeId, type, fromTask) {
 }
 async function editEvent(id) {
   const ev = await DB.get('events', id);
-  const { promise } = formDialog({ title: 'Pflege bearbeiten', fields: eventFields(ev), extraHtml: `<button type="button" class="link-btn danger-text" data-action="event-delete" data-id="${id}">Eintrag löschen</button>` });
+  const { promise } = formDialog({ title: 'Pflege bearbeiten', fields: eventFields(ev), extraHtml: `<button type="button" class="link-btn danger-text" data-action="event-delete" data-id="${esc(id)}">Eintrag löschen</button>` });
   const v = await promise;
   if (v === 'deleted') { toast('Gelöscht'); return render(); }
   if (!v) return;
@@ -716,7 +722,7 @@ async function taskDialog(task = {}, fixedTreeId) {
     { name: 'product', label: 'Mittel / Dünger (optional)', value: task.product || '' },
     { name: 'notes', label: 'Notiz', type: 'textarea', rows: 2, value: task.notes || '' }
   );
-  const extra = task.id ? `<button type="button" class="link-btn danger-text" data-action="task-delete" data-id="${task.id}">Termin löschen</button>` : '';
+  const extra = task.id ? `<button type="button" class="link-btn danger-text" data-action="task-delete" data-id="${esc(task.id)}">Termin löschen</button>` : '';
   const { promise } = formDialog({ title: task.id ? 'Termin bearbeiten' : 'Neuer Pflegetermin', fields, extraHtml: extra });
   const v = await promise;
   if (!v || v === 'deleted') return v;
@@ -749,7 +755,7 @@ async function noteDialog(note) {
       { name: 'title', label: 'Titel', value: note.title || '', placeholder: 'z. B. Neue Front gewählt' },
       { name: 'text', label: 'Notiz', type: 'textarea', rows: 6, value: note.text || '', required: true }
     ],
-    extraHtml: note.id ? `<button type="button" class="link-btn danger-text" data-action="note-delete" data-id="${note.id}">Notiz löschen</button>` : ''
+    extraHtml: note.id ? `<button type="button" class="link-btn danger-text" data-action="note-delete" data-id="${esc(note.id)}">Notiz löschen</button>` : ''
   });
   const v = await promise;
   if (v === 'deleted') { toast('Gelöscht'); return render(); }
@@ -938,11 +944,11 @@ async function exportPdf() {
             ${row('Standort', t.location)}${row('Schale', t.pot)}${row('Substrat', t.soil)}
             ${row('Zuletzt gedüngt', lf ? fmtDate(lf.date) + (lf.product ? ' (' + lf.product + ')' : '') : 'noch nie')}
             ${row('Zuletzt umgetopft', lr ? fmtDate(lr.date) : '')}
-            ${(t.status || 'active') !== 'active' ? row('Status', STATUS[t.status]) : ''}
+            ${(t.status || 'active') !== 'active' ? row('Status', statusLabel(t.status)) : ''}
           </table>
           ${t.designGoal ? `<p><b>Gestaltungsziel:</b> ${esc(t.designGoal)}</p>` : ''}
           ${note ? `<p><b>Letzte Notiz (${fmtDate(note.date)}):</b> ${esc(note.text.length > 300 ? note.text.slice(0, 300) + '…' : note.text)}</p>` : ''}
-          ${open.length ? `<p><b>Offene Termine:</b> ${open.map(k => `${fmtDate(k.due)} ${esc(k.title || EVENT_TYPES[k.type]?.label || '')}`).join(' · ')}</p>` : ''}
+          ${open.length ? `<p><b>Offene Termine:</b> ${open.map(k => `${fmtDate(k.due)} ${esc(k.title || evType(k.type).label)}`).join(' · ')}</p>` : ''}
         </div>
       </article>`;
   }));
@@ -1007,6 +1013,111 @@ async function exportBackup(share) {
 }
 
 /* ---------- Backup: Import ---------- */
+/* Eine Backup-Datei kann von irgendwoher stammen (Mail, Chat, Cloud). Darum wird jeder
+   Eintrag streng geprüft: nur bekannte Felder mit dem richtigen Typ werden übernommen,
+   alles andere wird verworfen. Fotos müssen echte Bilddaten (JPEG/PNG/WebP/GIF) sein. */
+const CURRENCIES = ['CHF', 'EUR', 'USD', 'GBP'];
+const MAX_TEXT = 20000;
+const MAX_PHOTO_CHARS = 30 * 1024 * 1024; /* ca. 22 MB pro Foto, Fotos der App sind meist < 1 MB */
+const RE_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const RE_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const RE_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?$/;
+const RE_IMAGE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/]*={0,2})$/;
+
+const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const cleanId = v => (typeof v === 'string' && RE_ID.test(v) ? v : null);
+const cleanDay = v => (typeof v === 'string' && RE_DAY.test(v) ? v : null);
+const cleanStamp = v => (typeof v === 'string' && RE_STAMP.test(v) ? v : undefined);
+const cleanText = (v, max = 300) => (typeof v === 'string' ? v.slice(0, max) : '');
+const cleanNum = v => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+function sanitizeSettings(v) {
+  const out = { currency: 'CHF', owner: '' };
+  if (isObj(v)) {
+    if (CURRENCIES.includes(v.currency)) out.currency = v.currency;
+    out.owner = cleanText(v.owner, 100);
+  }
+  return out;
+}
+function withStamps(src, out) {
+  const c = cleanStamp(src.createdAt), u = cleanStamp(src.updatedAt);
+  if (c) out.createdAt = c;
+  if (u) out.updatedAt = u;
+  return out;
+}
+function sanitizeTree(t) {
+  const id = cleanId(t.id), name = cleanText(t.name, 200).trim();
+  if (!id || !name) return null;
+  const out = {
+    id, name, status: Object.hasOwn(STATUS, t.status) ? t.status : 'active',
+    acquiredDate: cleanDay(t.acquiredDate) || '', price: cleanNum(t.price), ageAtPurchase: cleanNum(t.ageAtPurchase),
+    designGoal: cleanText(t.designGoal, MAX_TEXT), notes: cleanText(t.notes, MAX_TEXT)
+  };
+  for (const k of ['species', 'style', 'origin', 'location', 'pot', 'soil']) out[k] = cleanText(t[k]);
+  const cover = cleanId(t.coverPhotoId);
+  if (cover) out.coverPhotoId = cover;
+  return withStamps(t, out);
+}
+function sanitizeEvent(e) {
+  const id = cleanId(e.id), treeId = cleanId(e.treeId), date = cleanDay(e.date);
+  if (!id || !treeId || !date) return null;
+  return withStamps(e, {
+    id, treeId, date, type: Object.hasOwn(EVENT_TYPES, e.type) ? e.type : 'other',
+    product: cleanText(e.product), details: cleanText(e.details, MAX_TEXT), cost: cleanNum(e.cost)
+  });
+}
+function sanitizeTask(t) {
+  const id = cleanId(t.id), treeId = cleanId(t.treeId), due = cleanDay(t.due);
+  if (!id || !treeId || !due) return null;
+  const rep = cleanNum(t.repeatDays);
+  return withStamps(t, {
+    id, treeId, due, type: Object.hasOwn(EVENT_TYPES, t.type) ? t.type : 'other', title: cleanText(t.title),
+    repeatDays: rep && Number.isInteger(rep) && rep > 0 && rep <= 3650 ? rep : 0,
+    product: cleanText(t.product), notes: cleanText(t.notes, MAX_TEXT)
+  });
+}
+function sanitizeNote(n) {
+  const id = cleanId(n.id), treeId = cleanId(n.treeId), date = cleanDay(n.date);
+  if (!id || !treeId || !date) return null;
+  return withStamps(n, { id, treeId, date, title: cleanText(n.title), text: cleanText(n.text, MAX_TEXT) });
+}
+/* Bilddaten selbst dekodieren (statt fetch), damit keine fremden Adressen aufgerufen werden können */
+function dataUrlToBlob(s) {
+  if (typeof s !== 'string' || s.length > MAX_PHOTO_CHARS) return null;
+  const m = RE_IMAGE.exec(s);
+  if (!m || !m[2]) return null;
+  try {
+    const bin = atob(m[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: m[1] });
+  } catch { return null; }
+}
+function sanitizePhoto(p) {
+  const id = cleanId(p.id), treeId = cleanId(p.treeId), date = cleanDay(p.date);
+  if (!id || !treeId || !date) return null;
+  const blob = dataUrlToBlob(p.data);
+  if (!blob) return null;
+  const thumb = p.thumbData == null ? null : dataUrlToBlob(p.thumbData);
+  return withStamps(p, { id, treeId, date, caption: cleanText(p.caption, 500), blob, thumb: thumb || null });
+}
+/* Liefert { trees, events, tasks, notes, photoList, settings, exportedAt, skipped } */
+function sanitizeBackup(data) {
+  let skipped = 0;
+  const list = (arr, fn) => (Array.isArray(arr) ? arr : []).map(x => (isObj(x) ? fn(x) : null)).filter(x => x || (skipped++, false));
+  return {
+    trees: list(data.trees, sanitizeTree),
+    events: list(data.events, sanitizeEvent),
+    tasks: list(data.tasks, sanitizeTask),
+    notes: list(data.notes, sanitizeNote),
+    photoList: Array.isArray(data.photos) ? data.photos : [],
+    settings: isObj(data.settings) ? sanitizeSettings(data.settings) : null,
+    exportedAt: cleanStamp(data.exportedAt) || null,
+    get skipped() { return skipped; },
+    addSkipped() { skipped++; }
+  };
+}
+
 async function importBackup(file) {
   let data;
   try {
@@ -1014,10 +1125,13 @@ async function importBackup(file) {
   } catch {
     toast('Die Datei ist kein gültiges Backup (JSON).'); return;
   }
-  if (!data || data.app !== 'bonsai-verwaltung' || !Array.isArray(data.trees)) { toast('Diese Datei ist kein Bonsai-Backup.'); return; }
-  if (data.format > 1) { toast('Backup stammt aus einer neueren App-Version. Bitte App aktualisieren.'); return; }
+  if (!isObj(data) || data.app !== 'bonsai-verwaltung' || !Array.isArray(data.trees)) { toast('Diese Datei ist kein Bonsai-Backup.'); return; }
+  if (data.format !== undefined && !(typeof data.format === 'number' && data.format <= 1)) { toast('Backup stammt aus einer neueren App-Version. Bitte App aktualisieren.'); return; }
+  const clean = sanitizeBackup(data);
+  data = null;
+  if (!clean.trees.length) { toast('Im Backup wurden keine gültigen Bäume gefunden.', 5000); return; }
   const existing = (await DB.all('trees')).length;
-  const summary = `Backup vom ${fmtDate(data.exportedAt)}: ${data.trees.length} Bäume, ${(data.photos || []).length} Fotos, ${(data.events || []).length} Pflege-Einträge.`;
+  const summary = `Backup vom ${fmtDate(clean.exportedAt)}: ${clean.trees.length} Bäume, ${clean.photoList.length} Fotos, ${clean.events.length} Pflege-Einträge.`;
   let mode = 'replace';
   if (existing) {
     mode = await openModal(`
@@ -1029,27 +1143,26 @@ async function importBackup(file) {
         <button class="btn danger" data-action="modal-value" data-value="replace">Alles ersetzen (bisherige Daten löschen)</button>
         <button class="btn ghost" data-action="modal-cancel">Abbrechen</button>
       </div>`);
-    if (!mode) return;
+    if (mode !== 'merge' && mode !== 'replace') return;
   } else if (!(await confirmDialog(summary + ' Jetzt importieren?', 'Importieren'))) return;
 
   toast('Import läuft …', 30000);
   const photos = [];
-  for (const p of data.photos || []) {
-    const { data: d, thumbData, ...meta } = p;
-    meta.blob = await (await fetch(d)).blob();
-    meta.thumb = thumbData ? await (await fetch(thumbData)).blob() : null;
-    photos.push(meta);
+  for (const p of clean.photoList) {
+    const ok = isObj(p) ? sanitizePhoto(p) : null;
+    if (ok) photos.push(ok); else clean.addSkipped();
   }
   if (mode === 'replace') await DB.clearAll();
-  await DB.bulkPut('trees', data.trees);
-  await DB.bulkPut('events', data.events || []);
-  await DB.bulkPut('tasks', data.tasks || []);
-  await DB.bulkPut('notes', data.notes || []);
+  await DB.bulkPut('trees', clean.trees);
+  await DB.bulkPut('events', clean.events);
+  await DB.bulkPut('tasks', clean.tasks);
+  await DB.bulkPut('notes', clean.notes);
   await DB.bulkPut('photos', photos);
-  if (data.settings) { settings = { ...settings, ...data.settings }; await DB.setMeta('settings', settings); }
-  await DB.setMeta('lastBackup', data.exportedAt);
+  if (clean.settings) { settings = clean.settings; await DB.setMeta('settings', settings); }
+  if (clean.exportedAt) await DB.setMeta('lastBackup', clean.exportedAt);
   askPersistence();
-  toast(`Import fertig: ${data.trees.length} Bäume, ${photos.length} Fotos`);
+  const skipped = clean.skipped;
+  toast(`Import fertig: ${clean.trees.length} Bäume, ${photos.length} Fotos${skipped ? ` · ${skipped} ungültige Einträge übersprungen` : ''}`, skipped ? 8000 : 2600);
   location.hash = '#/trees';
   render();
 }
@@ -1083,7 +1196,7 @@ const actions = {
   'backup-share': () => exportBackup(true),
   'settings-save': async () => {
     const f = $('#settingsForm');
-    settings = { currency: f.elements.currency.value, owner: f.elements.owner.value.trim() };
+    settings = sanitizeSettings({ currency: f.elements.currency.value, owner: f.elements.owner.value.trim() });
     await DB.setMeta('settings', settings); toast('Einstellungen gespeichert');
   },
   'persist': async () => {
@@ -1117,6 +1230,8 @@ document.addEventListener('change', e => {
     document.querySelectorAll('.timeline .row').forEach(r => { r.hidden = v && r.dataset.type !== v; });
   }
 });
+/* Enter im Einstellungsformular soll nicht die Seite neu laden */
+document.addEventListener('submit', e => { if (e.target.id === 'settingsForm') e.preventDefault(); });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal' && !$('#modalForm')) closeModal(null); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(null); });
 $('#backBtn').addEventListener('click', () => { if (history.length > 1) history.back(); else location.hash = '#/trees'; });
@@ -1124,7 +1239,12 @@ window.addEventListener('hashchange', render);
 
 /* ---------- Start ---------- */
 (async function init() {
-  settings = { ...settings, ...(await DB.getMeta('settings', {})) };
+  /* Schutz vor Clickjacking: Die App darf nicht unsichtbar in fremde Seiten eingebettet werden */
+  if (window.top !== window.self) {
+    $('#view').textContent = 'Diese App bitte direkt öffnen: https://gerhard1977be.github.io/bonsai-app/';
+    return;
+  }
+  settings = sanitizeSettings(await DB.getMeta('settings', {}));
   render();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service Worker nicht registriert:', err));

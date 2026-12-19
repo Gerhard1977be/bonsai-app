@@ -23,3 +23,9 @@ dann iPhone: Teilen → «Zum Home-Bildschirm» / Android: ⋮ → «App install
 Mit Capacitor (capacitorjs.com) lässt sich derselbe Code in eine Android- und iOS-App verpacken.
 Nötig: Apple Developer Program (99 USD/Jahr, Mac mit Xcode), Google Play Konto (25 USD einmalig).
 Bei Updates von sw.js die VERSION erhöhen.
+
+## Sicherheit
+- Content-Security-Policy (in `index.html`): Es laufen nur die eigenen Skripte der App, keine Inline-Skripte, keine Verbindungen zu fremden Servern.
+- Alle Texte aus der Datenbank werden vor der Anzeige maskiert (`esc`), auch IDs, Daten und Beträge.
+- Backup-Import prüft jeden Eintrag streng (nur bekannte Felder, richtige Typen, gültige IDs und Daten). Fotos werden nur als echte Bilddaten (JPEG/PNG/WebP/GIF) übernommen und lokal dekodiert, nie über das Netz geladen.
+- Die App lässt sich nicht in fremde Seiten einbetten (Schutz vor Clickjacking).
